@@ -1,0 +1,5 @@
+node_modules/
+game/.godot/
+game/export_credentials.cfg
+build/
+*.log
