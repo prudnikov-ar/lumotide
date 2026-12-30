@@ -3,3 +3,5 @@ game/.godot/
 game/export_credentials.cfg
 build/
 *.log
+drift/.godot/
+drift/export_credentials.cfg
