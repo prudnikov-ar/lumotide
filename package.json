@@ -1,0 +1,15 @@
+{
+  "name": "lumotide",
+  "version": "1.0.0",
+  "description": "Lumotide - Godot 4 underwater arcade",
+  "scripts": {
+    "test": "godot --headless --path game --script ../Tools/sim_test.gd",
+    "export": "sh Tools/export.sh",
+    "mobile": "node Tools/mobile.mjs"
+  },
+  "type": "commonjs",
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "esbuild": "^0.28.2"
+  }
+}
