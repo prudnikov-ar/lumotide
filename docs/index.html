@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#06132c">
+  <meta name="description" content="Запускай медузу рикошетом, собирай жемчуг и открывай способности на восьми глубинах.">
+  <title>Lumotide</title>
+  <style>
+    * { box-sizing: border-box }
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #06132c;
+      color: #e6ffff;
+      overflow: hidden;
+      overscroll-behavior: none;
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-touch-callout: none;
+      font: 16px system-ui, sans-serif;
+    }
+    body::before {
+      content: '';
+      position: fixed;
+      inset: -24px;
+      background: url('reef.webp') center / 100% 100% no-repeat;
+      filter: blur(18px);
+      opacity: .46;
+    }
+    main {
+      position: fixed;
+      inset: 0;
+      inset: env(safe-area-inset-top) env(safe-area-inset-right)
+             env(safe-area-inset-bottom) env(safe-area-inset-left);
+      display: grid;
+      place-items: center;
+    }
+    #game {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      box-shadow: 0 0 60px #01051988;
+    }
+    #canvas { display: block; width: 100%; height: 100%; outline: 0; touch-action: none }
+    #status {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      background: #092048 url('reef.webp') center / cover no-repeat;
+      text-align: center;
+    }
+    #status[hidden], [hidden] { display: none }
+    svg { width: 16%; max-width: 90px; filter: drop-shadow(0 0 14px #61fcd78a) }
+    h1 {
+      font-size: clamp(24px, 11vmin, 58px);
+      font-weight: 900;
+      letter-spacing: -.05em;
+      margin: .15em 0 .65em;
+      text-shadow: 0 2px 18px #67fff431;
+    }
+    #track {
+      width: 54%;
+      max-width: 290px;
+      height: 5px;
+      border-radius: 6px;
+      background: #b7feff30;
+      overflow: hidden;
+    }
+    #fill {
+      width: 100%;
+      height: 100%;
+      border-radius: inherit;
+      background: #66ffdf;
+      transform-origin: left center;
+      transition: transform .18s ease-out;
+      transform: scaleX(0);
+    }
+    #message {
+      margin: 1em;
+      color: #c1e3ff;
+      font-size: clamp(12px, 3.5vmin, 16px);
+    }
+    button {
+      background: #66ffdf;
+      border: none;
+      padding: 14px 18px;
+      border-radius: 28px;
+      color: #082345;
+      font: bold 15px system-ui, sans-serif;
+      cursor: pointer;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      @keyframes float { to { transform: translateY(-8%) } }
+      @keyframes swim { from { transform: translateX(-100%) } to { transform: translateX(300%) } }
+      svg { animation: float 1.4s ease-in-out infinite alternate }
+      .waiting { width: 36% !important; animation: swim 1.25s ease-in-out infinite }
+    }
+  </style>
+  <link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
+<link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
+
+</head>
+<body>
+  <main>
+    <div id="game">
+      <canvas id="canvas" width="800" height="1520" tabindex="0" aria-label="Lumotide"></canvas>
+      <section id="status">
+        <svg viewBox="0 0 80 80" fill="none" aria-hidden="true">
+          <g stroke="#77ffe9" stroke-width="5" stroke-linecap="round">
+            <path d="M25 42C29 51 18 55 23 62M40 43C49 56 33 60 41 73M54 43C50 52 62 57 56 64"/>
+          </g>
+          <path fill="#d4fff8" d="M8 37a32 32 0 0 1 64 0c0 12-10 14-17 8-7 9-23 9-30 0-7 6-17 4-17-8"/>
+          <g fill="#093467"><ellipse cx="27" cy="33" rx="3.6" ry="5"/><ellipse cx="53" cy="33" rx="3.6" ry="5"/></g>
+          <path d="M36 37Q40 41 44 37" stroke="#093467" stroke-width="2.5" stroke-linecap="round"/>
+          <path d="M63 1Q64 12 74 12Q64 13 63 23Q62 13 52 12Q62 11 63 1" fill="#ffda71"/>
+        </svg>
+        <h1>Lumotide</h1>
+        <div id="track"><div id="fill" class="waiting"></div></div>
+        <p id="message" role="status">Загружаем риф…</p>
+        <button id="retry" hidden>Повторить</button>
+        <noscript>Включите JavaScript, чтобы начать игру.</noscript>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    // Resize policy 0 lets the shell keep the playfield at exactly 10:19,
+    // with an independent, whole-pixel WebGL buffer for high-density screens.
+    const viewport = document.querySelector('main');
+    const game = document.getElementById('game');
+    const canvas = document.getElementById('canvas');
+    function fitGame() {
+      const unit = Math.min(viewport.clientWidth / 10, viewport.clientHeight / 19);
+      game.style.width = unit * 10 + 'px';
+      game.style.height = unit * 19 + 'px';
+      const pixels = Math.max(1, Math.min(100, Math.round(unit * Math.min(2, window.devicePixelRatio || 1))));
+      if (canvas.width !== pixels * 10 || canvas.height !== pixels * 19) {
+        canvas.width = pixels * 10;
+        canvas.height = pixels * 19;
+      }
+    }
+    fitGame();
+    window.addEventListener('resize', fitGame);
+    if (window.ResizeObserver) new ResizeObserver(fitGame).observe(viewport);
+    canvas.addEventListener('contextmenu', event => event.preventDefault());
+  </script>
+  <script src="index.js"></script>
+  <script>
+    const overlay = document.getElementById('status');
+    const message = document.getElementById('message');
+    const track = document.getElementById('track');
+    const fill = document.getElementById('fill');
+    const retry = document.getElementById('retry');
+    retry.addEventListener('click', () => location.reload());
+
+    function showFailure(error, text) {
+      console.error(error);
+      overlay.hidden = false;
+      track.hidden = true;
+      retry.hidden = false;
+      message.textContent = text || 'Не удалось загрузить игру. Проверьте соединение и попробуйте ещё раз.';
+    }
+
+    canvas.addEventListener('webglcontextlost', event =>
+      showFailure(event, 'Браузер прервал отрисовку игры. Перезагрузите страницу.'));
+
+    async function launch() {
+      const missing = Engine.getMissingFeatures({threads: false});
+      if (missing.length) {
+        showFailure(missing, 'Откройте игру в браузере с поддержкой ' + missing.join(', ') + '.');
+        return;
+      }
+      const engine = new Engine({"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":7552448,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
+      await engine.startGame({
+        canvas,
+        canvasResizePolicy: 0,
+        onProgress(current, total) {
+          if (!retry.hidden || !current || !total) return;
+          const value = Math.min(1, current / total);
+          fill.classList.remove('waiting');
+          fill.style.transform = 'scaleX(' + value + ')';
+          const progress = value === 1 ? 'Начинаем погружение…' : 'Загружаем риф · ' + Math.floor(value * 100) + '%';
+          if (message.textContent !== progress) message.textContent = progress;
+        }
+      });
+      // Keep the splash visible while the first Godot frame is being drawn.
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (retry.hidden) overlay.hidden = true;
+      }));
+    }
+    launch().catch(error => showFailure(error));
+  </script>
+</body>
+</html>
+
