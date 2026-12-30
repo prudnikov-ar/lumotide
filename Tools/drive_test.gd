@@ -2,12 +2,12 @@
 extends SceneTree
 
 const Drive = preload("res://drive.gd")
-var failed := false
+var failures := {}
 
 func check(ok: bool, message: String) -> void:
-	if not ok and not failed:
+	if not ok and not failures.has(message):
 		push_error(message)
-		failed = true
+		failures[message] = true
 
 func steering() -> void:
 	var a := Drive.new(12)
@@ -20,22 +20,68 @@ func steering() -> void:
 		for j in 4:
 			b.step(1.0 / 120.0, steer)
 	check(a.x == b.x and a.s == b.s and a.hazards == b.hazards, "Frame rate changed the drive")
-	check(a.x > 20 and a.x < 30 and absf(a.angle) < 0.01, "Tap or heading recovery")
+	check(a.x > 5 and a.x < 0.4 * Drive.LANE, "Tap should only correct part of a lane")
+	check(absf(a.angle) < 0.05 and absf(a.vx) < 5, "Tap did not settle")
+	var settled := a.x
 	a.step(0.3, 0)
-	check(a.x > 20, "Release incorrectly centered the vehicle")
-	a.step(0.3, -1)
-	check(a.angle < -0.65 and a.vx < -180 and a.skid > 0.8, "Missing drift")
-	a.step(0.1, 1)
-	check(a.vx > 50 and a.angle > 0, "Slow countersteer")
+	check(absf(a.x - settled) < 1, "Release incorrectly centered the vehicle")
 	for seed_value in [3, 8, 41, 90]:
 		var d := Drive.new(seed_value)
-		for i in 10:
+		for i in 16:
 			d.step(0.5, 0.0)
-		check(d.crashed and d.elapsed > 2.0 and d.elapsed < 5.0, "Opening bend")
-		check(d.events[-1].type == "crash" and not d.reason.is_empty(), "Missing crash details")
+		check(d.crashed and d.elapsed > 2.0 and d.elapsed < 8.0, "Opening bend")
+		check(not d.events.is_empty() and d.events[-1].type == "crash" and not d.reason.is_empty(), "Missing crash details")
 		var distance := d.s
 		d.step(0.3, 1)
 		check(distance == d.s, "Crash did not freeze the drive")
+
+# Measure the angle against actual travel and use the same axle position as
+# the skid marks. Simply rotating the body into the turn must fail this test.
+func drift(side: int) -> void:
+	var free := Drive.new(12)
+	var caught := Drive.new(12)
+	var outward := 0.0
+	var min_slip := PI
+	for tick in 60:
+		var old_x := free.x
+		var old_s := free.s
+		free.step(Drive.DT, side)
+		var rear_x := free.x - Drive.HALF_WHEELBASE * sin(free.angle)
+		if tick < 18:
+			outward = maxf(outward, -side * rear_x)
+		if tick >= 36:
+			var heading := atan2(free.x - old_x, free.s - old_s)
+			var slip := side * (free.angle - heading)
+			min_slip = minf(min_slip, slip)
+			check(absf(free.slip_angle * side - slip) < 0.001, "Reported drift angle disagrees with actual travel")
+			check(free.wheel_angle * side < 0, "Front wheels failed to countersteer")
+			check(free.skid > 0.5, "Sustained drift must leave skid marks")
+	caught.step(0.5, side)
+	check(not free.crashed and not caught.crashed, "Half-second entry cannot fit")
+	check(outward > 6.0, "Rear axle failed to kick out")
+	check(min_slip > deg_to_rad(20), "Insufficient oversteer")
+	var release_x := free.x
+	var release_speed := free.vx
+	free.step(0.15, 0)
+	caught.step(0.15, -side)
+	var coast := side * (free.x - release_x)
+	print("side=%+d swing=%.2f slip=%.2f° coast=%.2f vx=%.1f -> %.1f / counter %.1f" % [
+		side, outward, rad_to_deg(min_slip), coast, release_speed, free.vx, caught.vx])
+	check(coast > Drive.LANE * 0.08 and free.vx * side > 0.5 * absf(release_speed), "Rear grip snapped back on release")
+	check((free.x - caught.x) * side > 4 and (free.vx - caught.vx) * side > 50, "Countersteering failed to catch slide")
+	caught.step(0.25, -side)
+	check(caught.vx * side < 0 and caught.angle * side < 0, "Cannot transfer drift between directions")
+
+func road_width() -> void:
+	check(Drive.HALF_ROAD == 216 and Drive.LANE == 136, "Unexpected road dimensions")
+	for side in [-1, 1]:
+		var d := Drive.new(12)
+		d.x = side * 177.0
+		d.step(Drive.DT, 0)
+		check(not d.crashed, "Old curb still blocks the widened road")
+		d.x = side * (Drive.HALF_ROAD - 5)
+		d.step(Drive.DT, 0)
+		check(d.crashed, "Missing curb collision")
 
 # Isolate contact and near misses from procedural placement.
 func fixture(kind: String, offset: float) -> Drive:
@@ -90,11 +136,12 @@ func layouts() -> void:
 								connected.append(lane)
 								break
 					check(not connected.is_empty(), "Blocked all routes")
-					check(h.gate - prev >= 438, "Insufficient gate spacing")
+					check(h.gate - prev >= 480, "Insufficient gate spacing")
 					reachable = connected
 					allowed = [-1, 0, 1]
 					prev = h.gate
 				check(h.lane in allowed, "Duplicate obstacle")
+				check(absf(h.x - d.road(h.s) - h.lane * Drive.LANE) < 0.001, "Misaligned traffic")
 				allowed.erase(h.lane)
 				check(not allowed.is_empty(), "No lane left")
 			d.hazards.clear()
@@ -103,7 +150,7 @@ func layouts() -> void:
 				check(absf(d.road(z + 1) - d.road(z)) < 0.34, "Unsafe road slope")
 	check(kinds.size() == Drive.SIZES.size(), "Missing obstacle types")
 
-# Exercise actual game steering at 15 input decisions per second, including
+# Exercise actual game steering at 12 input decisions per second, including
 # the fastest bends. The pilot has only left, neutral and right.
 func pilot(seed_value: int) -> void:
 	var d := Drive.new(seed_value)
@@ -119,26 +166,46 @@ func pilot(seed_value: int) -> void:
 			for h in d.hazards:
 				if h.gate == goal:
 					allowed.erase(h.lane)
-			var best := INF
-			var previous := lane
-			for l in allowed:
-				var offset := absf(d.road(goal) + Drive.LANE * l - d.x)
-				var penalty := offset + 52.0 * absi(l) + 250.0 * maxi(0, absi(previous - l) - 1)
-				if penalty < best:
-					best = penalty
-					lane = l
-		var target := d.road(d.s + d.speed * 0.21) + Drive.LANE * lane
-		var error := target - (d.x + d.vx * 0.124)
-		d.step(1.0 / 15.0, signf(error) if absf(error) > 9.0 else 0.0)
+			# Stay centrally placed if possible. Before taking a split,
+			# look for a forced lane in the next visible row.
+			if 0 in allowed:
+				lane = 0
+			elif allowed.size() == 1:
+				lane = allowed[0]
+			else:
+				var next_gate := 0.0
+				var next := [-1, 0, 1]
+				for h in d.hazards:
+					if h.gate <= goal:
+						continue
+					if not next_gate:
+						next_gate = h.gate
+					if next_gate == h.gate:
+						next.erase(h.lane)
+				if next.size() == 1 and next[0] != 0:
+					lane = next[0]
+				elif lane == 0:
+					lane = -1 if d.x < d.road(goal) else 1
+		var target := d.road(d.s + d.speed * 0.27) + Drive.LANE * lane
+		var error := target - (d.x + d.vx * 0.25)
+		d.step(1.0 / 12.0, signf(error) if absf(error) > 15.0 else 0.0)
 		check(d.hazards.size() <= 14, "Unbounded traffic")
+	if d.crashed:
+		print("Pilot %d at %.1fs / %.0fpx: %s lane %d x %.1f dx %.1f" % [seed_value, d.elapsed, d.s, d.reason, lane, d.x, d.x - d.road(d.s)])
 	check(not d.crashed and d.speed > 510.0 and d.s > 53000.0, "Failed pilot run %d" % seed_value)
 
 func _init() -> void:
 	steering()
+	drift(1)
+	drift(-1)
+	road_width()
 	collisions()
 	layouts()
 	pilot(777)
 	pilot(778)
-	if not failed:
-		print("Passed steering, collisions, 16 generated layouts and two 126-second drives.")
-	quit(1 if failed else 0)
+	var extra := 24 if "--stress" in OS.get_cmdline_user_args() else 0
+	for seed_value in range(1, extra + 1):
+		pilot(seed_value)
+	if failures.is_empty():
+		print("Passed steering, drift, countersteer, road width, collisions, 16 generated layouts and %d 126-second drives." % (extra + 2))
+	quit(0 if failures.is_empty() else 1)

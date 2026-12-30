@@ -3,8 +3,10 @@ extends RefCounted
 # World coordinates are (x, s). Forward is +s, angles turn clockwise from +s.
 const DT := 1.0 / 120.0
 const SPAN := 510.0
-const LANE := 96.0
-const HALF_ROAD := 150.0
+const LANE := 136.0
+const HALF_ROAD := 216.0
+const HALF_WHEELBASE := 22.5
+const HALF_TRACK := 15.21
 const TRAFFIC_RATIO := 0.30
 const SIZES := {
 	"taxi": Vector2(34, 68), "sedan": Vector2(34, 68), "van": Vector2(38, 76),
@@ -16,6 +18,10 @@ var s := 0.0
 var speed := 230.0
 var angle := 0.0
 var vx := 0.0
+var yaw_rate := 0.0
+var slip_angle := 0.0
+var wheel_angle := 0.0
+var wheelspin := 0.0
 var elapsed := 0.0
 var crashed := false
 var reason := ""
@@ -132,7 +138,7 @@ func _populate() -> void:
 		_rows += 1
 		# Even when overtaking a pair, leave enough space for their tails
 		# to clear before the next lane change. The rows spread out at speed.
-		var gap := maxf(438.0, 1.02 * speed)
+		var gap := maxf(480.0, 1.24 * speed)
 		_next_gate += gap + _traffic.randf_range(0.0, 80.0)
 
 func step(dt: float, steer: float) -> void:
@@ -144,28 +150,59 @@ func step(dt: float, steer: float) -> void:
 		_carry -= DT
 		_tick(input)
 
+# Arcade bicycle model. Longitudinal speed follows the race clock; lateral
+# momentum and yaw are integrated separately. Positive yaw points right.
+func _slide(steer: float) -> void:
+	var wet := smoothstep(0.0, 0.35, oil)
+	var under_power := absf(steer) > 0.001
+	var catching := steer * vx < 0.0
+	var course := atan2(vx, speed)
+	var cs := cos(angle)
+	var sn := sin(angle)
+	var longitudinal := maxf(50.0, speed * cs + vx * sn)
+	var sideways := vx * cs - speed * sn
+	var turning := HALF_WHEELBASE * yaw_rate
+	var front_path := atan2(sideways + turning, longitudinal)
+	var rear_path := atan2(sideways - turning, longitudinal)
+
+	# Power consumes the rear tyres' lateral grip. Restoring it gradually
+	# keeps the rear sliding after the player lifts off the steering button.
+	var spin_time := 0.058 if under_power else 0.24 + wet * 0.2
+	wheelspin = lerpf(wheelspin, absf(steer), 1.0 - exp(-DT / spin_time))
+	var rear_grip := (1.0 - 0.94 * wheelspin) * (1.0 - 0.62 * wet)
+	# Automatic opposite lock holds the drift. Reversing the input gives
+	# the player stronger countersteering than letting go.
+	var lock := steer * (0.64 - speed * 0.00012) - angle + 0.025 * yaw_rate
+	wheel_angle = clampf(lock, -1.03, 1.03)
+	var front := clampf((wheel_angle - front_path) * 6.8, -3.3, 3.3)
+	var rear := -clampf(rear_path * 4.6, -2.0, 2.0) * rear_grip
+	var grip := 1.0 - 0.48 * wet
+	front *= grip
+	var yaw_goal := steer * (1.095 + 0.075 * wet) if under_power else course * 0.74
+	var yaw_spring := 133.0 if under_power else 90.0 * grip
+	var moment := 8.5 * (front - rear) + yaw_spring * (yaw_goal - angle)
+	yaw_rate = clampf(yaw_rate + (moment - 15.0 * yaw_rate) * DT, -6.8, 6.8)
+	angle = clampf(angle + yaw_rate * DT, -1.23, 1.23)
+
+	var response := 0.88 if under_power else 0.73
+	if catching: response = 1.16
+	var acceleration := (front + rear) * response + 0.9 * wheelspin * sn
+	acceleration -= 0.85 * vx / speed
+	if catching:
+		acceleration += (1.1 * steer - 5.3 * vx / speed) * grip
+	vx += acceleration * speed * DT
+	x += vx * DT
+	slip_angle = angle - atan2(vx, speed)
+	# Smoke, engine flare and tyre tracks respond to actual rear slip.
+	var scrub := absf(slip_angle) + 0.28 * absf(rear_path - front_path)
+	skid = smoothstep(0.10, 0.51, scrub) * (0.55 + 0.45 * wheelspin)
+
 func _tick(steer: float) -> void:
 	elapsed += DT
 	speed = 530.0 - 300.0 * exp(-elapsed / 43.0)
 	s += speed * DT
 	oil = maxf(0.0, oil - DT)
-	var slip := smoothstep(0.0, 0.35, oil)
-	var limit := 120.0 + 0.44 * speed
-	# A turn builds slide; countersteering arrests momentum faster than
-	# releasing. Neither response pulls the car towards a lane or road.
-	var counter := steer * vx < 0.0
-	var tau := 0.108 if steer != 0.0 else 0.132
-	if counter:
-		tau = 0.062
-	tau *= 1.0 + 0.9 * slip
-	vx = lerpf(vx, steer * limit, 1.0 - exp(-DT / tau))
-	if steer == 0.0 and absf(vx) < 0.1:
-		vx = 0.0
-	x += vx * DT
-	var yaw := (0.53 * steer + 0.25 * vx / limit) * (1.0 + 0.14 * slip)
-	angle = lerpf(angle, yaw, 1.0 - exp(-DT / (0.063 + 0.035 * slip)))
-	var slide := 0.63 * absf(vx / limit) + 0.37 * absf(angle / 0.78)
-	skid = smoothstep(0.055, 0.88, slide + slip * 0.27)
+	_slide(steer)
 	var forward := Vector2(sin(angle), cos(angle))
 	# Rounded nose and rear: don't punish grazing a curb with a mirror.
 	for offset in [-27.0, 27.0]:

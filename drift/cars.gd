@@ -1,7 +1,12 @@
 extends RefCounted
 
-# One baked, vertex-painted surface per model, shared by every instance.
+# Traffic keeps a single baked surface. Only the player's wheels need pivots.
 static var _models := {}
+static var _wheels := {}
+const HUB_X := 0.845
+const RADIUS := 0.34
+const AXLE_Z := 1.25
+const WHEEL_NAMES := [^"FrontLeft", ^"FrontRight", ^"RearLeft", ^"RearRight"]
 const K := Color("080b18")
 const TIRE := Color("121222")
 const GRAPHITE := Color("242638")
@@ -31,7 +36,35 @@ static func build(kind: String) -> Node3D:
 	node.name = kind
 	node.mesh = _models[kind]
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if kind == "coupe":
+		for i in 4:
+			var side := -1 if i % 2 == 0 else 1
+			if not _wheels.has(side):
+				var rim = new()
+				rim.sport = true
+				rim.light = Color("ff832e")
+				rim._wheel(side, 0.0)
+				var hub := Vector3(HUB_X * side, RADIUS, 0.0)
+				for k in rim._v.size():
+					rim._v[k] -= hub
+				_wheels[side] = rim._bake()
+			var wheel := MeshInstance3D.new()
+			wheel.name = WHEEL_NAMES[i].get_name(0)
+			wheel.mesh = _wheels[side]
+			wheel.position = Vector3(HUB_X * side, RADIUS, -AXLE_Z if i < 2 else AXLE_Z)
+			wheel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			node.add_child(wheel)
 	return node
+
+
+static func update_wheels(hero: Node3D, steer: float, spin: float, extra_rear_spin := 0.0) -> void:
+	# Forward is -Z. Roll around the local axle after applying steering lock.
+	var lock := Basis(Vector3.DOWN, clampf(steer, -0.61, 0.61))
+	var front := lock * Basis(Vector3.LEFT, spin)
+	var rear := Basis(Vector3.LEFT, spin + extra_rear_spin)
+	for i in 4:
+		var wheel := hero.get_node(WHEEL_NAMES[i]) as Node3D
+		wheel.basis = front if i < 2 else rear
 
 
 func _make(kind: String) -> ArrayMesh:
@@ -57,12 +90,17 @@ func _make(kind: String) -> ArrayMesh:
 		_tail()
 	_nose()
 	for side in [-1,1]:
-		for z in [-1.25,1.25]:
-			_wheel(side,z)
+		if not sport:
+			for z in [-AXLE_Z, AXLE_Z]:
+				_wheel(side,z)
 		_mirror(side)
 	if not sport:
 		for i in _v.size():
 			_v[i] *= Vector3(1.05,1,1.05) if van else Vector3(.94,1,.95)
+	return _bake()
+
+
+func _bake() -> ArrayMesh:
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = _v
@@ -158,8 +196,8 @@ func _lower_body() -> void:
 		var d := Vector3(.909*s,.254,-.88)
 		q(a,b,c,d,light if s<0 else paint,dark)
 		q(a,b,b+Vector3(0,.051,0),a+Vector3(0,.047,0),paint,light)
-		box(.898*s,.192,0,.098,.144,1.85,dark,paint)
-		box(.927*s,.12,0,.11,.076,1.97,K,GRAPHITE)
+		box(.898*s,.192,0,.098,.144,1.76 if sport else 1.85,dark,paint)
+		box(.927*s,.12,0,.11,.076,1.78 if sport else 1.97,K,GRAPHITE)
 		box(.976*s,.148,0,.023,.027,1.72,light,glint)
 		box(.955*s,.634,.256,.025,.035,.16,edge,glint)
 		if sport:
@@ -328,13 +366,24 @@ func _mirror(s: int) -> void:
 
 func _wheel(side: int,z: float) -> void:
 	var n := 20 if sport else 12
-	var o := Vector3(.959*side,.34,z)
+	var o := Vector3(.959*side,RADIUS,z)
 	var u := Vector3(side,0,0)
 	for i in n:
 		var a := Vector3(0,cos(i*TAU/n),sin(i*TAU/n))
 		var b := Vector3(0,cos((i+1)*TAU/n),sin((i+1)*TAU/n))
-		q(o+a*.34,o+b*.34,o+b*.34-u*.229,o+a*.34-u*.229,K,TIRE)
-		q(o+a*.34,o+b*.34,o+b*.31+u*.021,o+a*.31+u*.021,GRAPHITE,TIRE)
+		if sport:
+			# The tread and inner face become visible under opposite lock.
+			var inside := o-u*.229
+			q(inside+a*RADIUS,inside+b*RADIUS,inside,inside,TIRE,K)
+			var start := o
+			for offset in [.065, .080, .154, .169, .229]:
+				var finish: Vector3 = o-u*offset
+				var tint := GRAPHITE if offset in [.080, .169] else TIRE
+				q(start+a*RADIUS,start+b*RADIUS,finish+b*RADIUS,finish+a*RADIUS,tint)
+				start = finish
+		else:
+			q(o+a*RADIUS,o+b*RADIUS,o+b*RADIUS-u*.229,o+a*RADIUS-u*.229,K,TIRE)
+		q(o+a*RADIUS,o+b*RADIUS,o+b*.31+u*.021,o+a*.31+u*.021,GRAPHITE,TIRE)
 		q(o+a*.31+u*.021,o+b*.31+u*.021,o+b*.24+u*.022,o+a*.24+u*.022,TIRE,K)
 		q(o+a*.24+u*.022,o+b*.24+u*.022,o+b*.215+u*.024,o+a*.215+u*.024,STEEL,SILVER)
 		q(o+a*.215,o+b*.215,o,o,K,GRAPHITE)

@@ -170,8 +170,14 @@
         showFailure(missing, 'Откройте игру в браузере с поддержкой ' + missing.join(', ') + '.');
         return;
       }
-      const engine = new Engine({"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":8040504,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
-      await engine.startGame({
+      // Version the network request while keeping Godot's pack path stable.
+      const config = {"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":8045128,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+      const pack = config.executable + '.pck';
+      const url = pack + '?v=' + config.fileSizes[pack];
+      config.fileSizes[url] = config.fileSizes[pack];
+      const engine = new Engine({
+        ...config,
+        args: ['--main-pack', pack, ...config.args],
         canvas,
         canvasResizePolicy: 0,
         onProgress(current, total) {
@@ -183,6 +189,8 @@
           if (message.textContent !== progress) message.textContent = progress;
         }
       });
+      await Promise.all([engine.init(config.executable), engine.preloadFile(url, pack)]);
+      await engine.start();
       // Keep the splash visible while the first Godot frame is being drawn.
       requestAnimationFrame(() => requestAnimationFrame(() => {
         if (retry.hidden) overlay.hidden = true;

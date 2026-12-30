@@ -1,5 +1,6 @@
 extends Node2D
 
+const Cars = preload("res://cars.gd")
 const Drive = preload("res://drive.gd")
 const DISPLAY = preload("res://fonts/unbounded.ttf")
 const TEXT = preload("res://fonts/nunito.ttf")
@@ -10,7 +11,7 @@ const WHITE = Color("f5f8ff")
 const BLUE = Color("acbad3")
 const DARK = Color("090e1b")
 const SPEED_RATIO = 0.4
-const STEP = 1.0/120.0
+const STEP = Drive.DT
 var sim
 var mode = "menu"
 var clock = 0.0
@@ -45,6 +46,8 @@ var particles = []
 var tracks = []
 var last_print = -100.0
 var drift_age = 0.0
+var rear_spin = 0.0
+var front_lock = 0.0
 var longest = 0.0
 var sound = {}
 var world = preload("res://world.gd").new()
@@ -115,6 +118,8 @@ func start(repeat):
 	tracks.clear()
 	particles.clear()
 	last_print = -100.0
+	rear_spin = 0.0
+	front_lock = 0.0
 	turn_accumulator = 0
 	sound.crash.stop()
 	for key in ["track","engine","skid"]:
@@ -135,6 +140,7 @@ func activate(key):
 			particles.clear()
 			tracks.clear()
 			cam_s = 90
+			front_lock = 0.0
 			swap_mode("menu")
 			for key2 in sound: sound[key2].stop()
 
@@ -194,7 +200,7 @@ func turn(id,side):
 	pointers.erase(id)
 	pointers[id] = side
 	direction = side
-	buffer = 0.07
+	buffer = lerpf(0.070, 0.040, smoothstep(230,520,sim.speed))
 
 func update_input(dt):
 	if not pointers.is_empty(): steering = pointers.values().back()
@@ -208,7 +214,7 @@ func mix_audio(dt):
 	var gears = [0,108,134,161,191,225]
 	if active and gear < 5 and kph > gears[gear]: gear+=1
 	var rpm = clampf(inverse_lerp(gears[gear-1] if gear>1 else 82,gears[gear],kph),0,1)
-	var pitch = 0.79+0.48*rpm+0.18*sim.skid+gear*0.025
+	var pitch = 0.79+0.48*rpm+0.14*sim.wheelspin+0.14*sim.skid+gear*0.025
 	sound.engine.pitch_scale = lerpf(sound.engine.pitch_scale,pitch,1-exp(-10*dt))
 	sound.skid.pitch_scale = 0.86+0.27*sim.skid
 	var mix = {"track":-11.0 if active else -22.0,"engine":-6.0 if active else -60.0,
@@ -231,13 +237,15 @@ func _process(dt):
 		while turn_accumulator >= STEP and not sim.crashed:
 			update_input(STEP)
 			sim.step(STEP,steering)
+			front_lock = move_toward(front_lock,clampf(sim.wheel_angle,-0.61,0.61),STEP*12)
+			rear_spin += STEP*sim.speed*sim.wheelspin*(0.25+0.36*sim.skid)/(world.U*Cars.RADIUS)
 			turn_accumulator -= STEP
-			if sim.skid>0.22:
+			if absf(sim.slip_angle)>0.16:
 				drift_age += STEP
 				longest = maxf(drift_age,longest)
-				if sim.s-last_print>5.0:
-					lay_rubber()
 			else: drift_age=0.0
+			if sim.skid>0.18 and sim.s-last_print>4.0:
+				lay_rubber()
 		notify_time = maxf(0,notify_time-dt)
 		score = int(sim.s/9)
 		if previous>0 and score>previous and not record_hit:
@@ -267,6 +275,7 @@ func _process(dt):
 		while not tracks.is_empty() and (tracks.front().s<cam_s-450 or tracks.size()>150): tracks.pop_front()
 	world.sync(sim,mode=="menu",cam_s,cam_x,clock,dt,tracks,shake)
 	world.record(previous if mode!="menu" else 0,sim,center)
+	Cars.update_wheels(world.hero,front_lock,cam_s/(world.U*Cars.RADIUS),rear_spin)
 	mix_audio(dt)
 	queue_redraw()
 
@@ -288,11 +297,11 @@ func lay_rubber():
 	var cs=cos(sim.angle)
 	var wheels = []
 	for side in [-1,1]:
-		var x = sim.x + side*12*cs - 21*sn
-		var s = sim.s - side*12*sn - 21*cs
+		var x = sim.x + side*Drive.HALF_TRACK*cs - Drive.HALF_WHEELBASE*sn
+		var s = sim.s - side*Drive.HALF_TRACK*sn - Drive.HALF_WHEELBASE*cs
 		wheels.append(Vector2(x,s))
 		if randf()<0.45+sim.skid*0.25:
-			particles.append({"x":x,"s":s,"age":0.0,"vel":Vector2(side*randf_range(7,50)-sim.vx*0.24,randf_range(20,66)),
+			particles.append({"x":x,"s":s,"age":0.0,"vel":Vector2(side*randf_range(14,56)-sin(sim.angle)*90,randf_range(25,70)),
 				"life":randf_range(0.42,0.90),"spark":false,"scale":sim.skid})
 	tracks.append({"s":sim.s,"w":wheels,"a":sim.skid})
 
@@ -340,8 +349,8 @@ func draw_fx():
 			draw_line(p,p+b.vel*(1-f)*0.065,Color(SUN,1-f),2,true)
 			light(p,16,16,Color(FIRE,1-f))
 		else:
-			var r = 11+f*54
-			draw_texture_rect(smoke,Rect2(p-Vector2.ONE*r,Vector2.ONE*r*2),false,Color(0.78,0.83,0.92,0.28*(1-f)*b.scale))
+			var r = 14+f*83
+			draw_texture_rect(smoke,Rect2(p-Vector2.ONE*r,Vector2.ONE*r*2),false,Color(0.78,0.83,0.92,0.46*(1-f)*b.scale))
 	for side in [-1,1]:
 		var rear = Vector3(0.56*side,0.71,2.01).rotated(Vector3.UP,-sim.angle)
 		var p = world.cam.unproject_position(rear)-center
@@ -418,8 +427,8 @@ func title_screen():
 	lines(40,y+54,22,WHITE)
 	lines(325,y-9,22,FIRE)
 	txt("Машина разгоняется сама",200,536+center.y*0.1,17,WHITE,0,0,TEXT)
-	txt("Удерживай левую или правую часть",200,565+center.y*0.1,15,BLUE,0,0,TEXT)
-	txt("экрана, чтобы войти в занос",200,585+center.y*0.1,15,BLUE,0,0,TEXT)
+	txt("Зажми слева или справа для заноса.",200,565+center.y*0.1,15,BLUE,0,0,TEXT)
+	txt("Нажми с другой стороны, чтобы выровнять.",200,585+center.y*0.1,15,BLUE,0,0,TEXT)
 	button("start","СТАРТ",664+center.y*0.45)
 
 func hud():
@@ -441,8 +450,11 @@ func hud():
 		txt(notification,200,110-center.y,13,Color(notify_color,a),0,0.12)
 	if sim.oil>0:
 		light(driver_pos,148,165,Color("a534ff44"))
-	if drift_age>0.35:
-		txt("ДРИФТ   %.1f c" % drift_age,200,666+center.y*0.5,13,SUN,0,0.14)
+	if drift_age>0.17:
+		var slip = roundi(rad_to_deg(absf(sim.slip_angle)))
+		var top = 660 + center.y
+		slant_box(Rect2(110,top-12,180,25),Color("0a1223cb"),7)
+		txt("ДРИФТ   %d°   %.1f c" % [slip,drift_age],200,top,12,SUN,0,0.12)
 	var by = 714+center.y
 	for side in [-1,1]:
 		var active = left_push if side<0 else right_push

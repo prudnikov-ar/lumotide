@@ -1,8 +1,11 @@
 extends Node3D
 const Cars = preload("res://cars.gd")
 const Props = preload("res://props.gd")
+const Drive = preload("res://drive.gd")
 const U = 18.0
-const EDGE = 150.0 / U
+const EDGE = Drive.HALF_ROAD / U
+const LANE_WIDTH = Drive.LANE / U
+const LINE_INSET = 0.32
 const POINTS = [0,1,2,0,2,3]
 var cam = Camera3D.new()
 var sky = TextureRect.new()
@@ -15,6 +18,7 @@ var rubber = MeshInstance3D.new()
 var base_s = -INF
 var base_x = 0.0
 var steer_heading = 0.0
+var slide_zoom = 0.0
 var road_mat = ShaderMaterial.new()
 var pools = {}
 var counts = {}
@@ -56,6 +60,9 @@ func _ready():
 	render_root.add_child(rubber)
 	road_mat.shader = load("res://street.gdshader")
 	road_mat.set_shader_parameter("pavement",load("res://art/asphalt.webp"))
+	road_mat.set_shader_parameter("half_road",EDGE)
+	road_mat.set_shader_parameter("lane_width",LANE_WIDTH)
+	road_mat.set_shader_parameter("line_inset",LINE_INSET)
 	pavement.material_override = road_mat
 	structure.material_override = material()
 	rubber.material_override = material()
@@ -172,7 +179,7 @@ func rebuild(sim,s):
 			var u=Vector3.RIGHT*side
 			var ix=int(z/10.0)
 			var n=posmod(ix*5+side*2+floori(ix/5.0),8)
-			var depth=11.1+sin(ix*24.21+side*1.63)*1.24
+			var depth=EDGE+2.85+sin(ix*24.21+side*1.63)*1.14
 			var ht=12.0+fposmod(9.3*ix+side*2.7,21.5)
 			var color=Color("dfdffb") if n%2 else white
 			var start=a+u*depth
@@ -196,7 +203,9 @@ func sync(sim,menu,cam_s,cam_x,t,dt,tracks,shake):
 	var s=cam_s if menu else sim.s
 	var x=sim.road(s) if menu else sim.x
 	if sim!=last_sim or s<base_s or s>=base_s+U*10:
-		if sim!=last_sim: steer_heading=0
+		if sim!=last_sim:
+			steer_heading=0
+			slide_zoom=0
 		last_sim=sim
 		rebuild(sim,s)
 	render_root.position=Vector3((base_x-x)/U,0,(s-base_s)/U)
@@ -229,10 +238,15 @@ func sync(sim,menu,cam_s,cam_x,t,dt,tracks,shake):
 			pools[key][j].visible=false
 	update_trails(tracks)
 	var size=get_viewport().get_visible_rect().size
-	var curve=atan((sim.road(s+440)-sim.road(s))/440.0)
-	steer_heading=lerpf(steer_heading,curve,1-exp(-6*dt))
-	var pitch=0.237
-	var fov=76.0+smoothstep(230,520,sim.speed)*4.0
+	# Follow the bend rather than the car's yaw. A sideways car should swing
+	# across the frame while the driver can still see the next opening.
+	var ahead=lerpf(400,575,smoothstep(230,520,sim.speed))
+	var curve=atan(lerpf(sim.slope(s),(sim.road(s+ahead)-sim.road(s))/ahead,0.78))
+	var inside=(sim.road(s)-x)/Drive.HALF_ROAD
+	steer_heading=lerpf(steer_heading,curve+0.12*inside,1-exp(-5.3*dt))
+	slide_zoom=lerpf(slide_zoom,sim.skid,1-exp(-4.2*dt))
+	var pitch=0.225
+	var fov=79.0+smoothstep(230,520,sim.speed)*4.0
 	if menu:
 		var az=atan(sim.slope(s))-0.21+sin(t*0.37)*0.12
 		cam.position=Vector3(-sin(az)*8.25,4.4,cos(az)*8.25)
@@ -240,9 +254,15 @@ func sync(sim,menu,cam_s,cam_x,t,dt,tracks,shake):
 		fov=64.0
 		pitch=-cam.rotation.x
 	else:
-		var dx=clampf((cam_x-sim.x)/U,-1.2,1.2)
-		cam.position=Vector3(-sin(steer_heading)*8.55+dx*0.72,5.3,cos(steer_heading)*8.55)
-		cam.rotation=Vector3(-pitch,-steer_heading,clampf(sim.vx*0.000115,-0.045,0.045))
+		var distance=9.4+0.47*slide_zoom
+		var dx=clampf((cam_x-sim.x)/U,-1.6,1.6)*0.4
+		var behind=cos(steer_heading)*distance
+		var rear_center=(sim.road(s-behind*U)-x)/U
+		# Keep the camera inside the curb on the outside of tight bends.
+		# Re-aim after clamping so the coupe never clips a portrait edge.
+		var lateral=clampf(-sin(steer_heading)*distance+dx,rear_center-EDGE+0.85,rear_center+EDGE-0.85)
+		cam.position=Vector3(lateral,5.85+0.22*slide_zoom,behind)
+		cam.rotation=Vector3(-pitch,-atan2(dx-lateral,behind),clampf(sim.vx*0.000075,-0.028,0.028))
 		if shake>0: cam.position+=Vector3(cos(t*94),sin(t*83),0)*0.012*shake
 	cam.fov=fov
 	var sky_h=(size.y*0.5-size.y*0.5*tan(pitch)/tan(deg_to_rad(fov*0.5)))+92.0
@@ -274,10 +294,13 @@ func record(previous,sim,_center):
 		home=MeshInstance3D.new()
 		add_child(home)
 		var mesh=strip()
-		for i in 36:
+		var span=EDGE-LINE_INSET
+		var cells=2*roundi(span/0.45)
+		var step_width=2.0*span/cells
+		for i in cells:
 			for z in 2:
-				var p=Vector3(-8.1+0.45*i,0.025,z*0.4)
-				var u=Vector3(0.45,0,0)
+				var p=Vector3(-span+step_width*i,0.025,z*0.4)
+				var u=Vector3(step_width,0,0)
 				var v=Vector3(0,0,0.4)
 				quad(mesh,p,p+u,p+u+v,p+v,Color("ffd057") if (i+z)%2 else Color("100c1e"))
 		finish(home,mesh)
