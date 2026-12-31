@@ -12,6 +12,8 @@ const BLUE = Color("acbad3")
 const DARK = Color("090e1b")
 const SPEED_RATIO = 0.4
 const STEP = Drive.DT
+const THUMB_RANGE = 90.0
+const THUMB_DEAD = 3.5
 var sim
 var mode = "menu"
 var clock = 0.0
@@ -28,11 +30,12 @@ var notify_time = 0.0
 var notify_color = ICE
 var record_hit = false
 var pointers = {}
+var thumbs = {}
 var controls = {}
 var pressed = {}
 var buffer = 0.0
-var direction = 0
-var steering = 0
+var direction = 0.0
+var steering = 0.0
 var left_push = 0.0
 var right_push = 0.0
 var turn_accumulator = 0.0
@@ -93,6 +96,7 @@ func swap_mode(next):
 
 func reset_controls():
 	pointers.clear()
+	thumbs.clear()
 	pressed.clear()
 	buffer = 0.0
 	steering = 0
@@ -165,7 +169,9 @@ func _input(e):
 	elif e is InputEventScreenTouch:
 		if e.canceled:
 			pointers.erase(e.index)
+			thumbs.erase(e.index)
 			pressed.erase(e.index)
+			buffer = 0.0
 		elif e.pressed: press(e.index,e.position-center)
 		else: release(e.index,e.position-center)
 	elif e is InputEventMouseButton and e.button_index==MOUSE_BUTTON_LEFT:
@@ -182,7 +188,12 @@ func hit(p):
 func press(id,p):
 	var key = hit(p)
 	if key!="": pressed[id]=key
-	elif mode=="play": turn(id,-1 if p.x<200 else 1)
+	elif mode=="play":
+		# A stationary thumb near an edge still works as a button. The
+		# middle is neutral so a drag can start without choosing a side.
+		var offset = p.x - 200.0
+		turn(id,signf(offset)*smoothstep(35.0,118.0,absf(offset)))
+		thumbs[id] = {"origin":p.x, "start":sim.elapsed, "dragging":false}
 
 func release(id,p):
 	if id in pressed:
@@ -190,17 +201,31 @@ func release(id,p):
 		pressed.erase(id)
 		if hit(p)==action: activate(action)
 	pointers.erase(id)
+	thumbs.erase(id)
 
 func move(id,p):
-	if id not in pointers: return
-	if (p.x-200)*pointers[id] < -4:
-		turn(id,-pointers[id])
+	if id not in thumbs: return
+	var thumb = thumbs[id]
+	if not thumb.dragging:
+		if absf(p.x-thumb.origin) <= THUMB_DEAD: return
+		thumb.dragging = true
+		# Pick up a held turn at its current angle. A fresh swipe starts
+		# relative to the touch, even if it starts on the opposite side.
+		var held = sim.rack*smoothstep(0.08,0.28,sim.elapsed-thumb.start)
+		thumb.origin -= held*(THUMB_RANGE-THUMB_DEAD)
+		buffer = 0.0
+	# Carry the anchor along at full travel. Reversing the thumb then
+	# unwinds the turn immediately, even after a long swipe.
+	thumb.origin = clampf(thumb.origin,p.x-THUMB_RANGE,p.x+THUMB_RANGE)
+	var distance = p.x-thumb.origin
+	var amount = maxf(0.0,absf(distance)-THUMB_DEAD)/(THUMB_RANGE-THUMB_DEAD)
+	pointers[id] = signf(distance)*amount
 
 func turn(id,side):
 	pointers.erase(id)
 	pointers[id] = side
 	direction = side
-	buffer = lerpf(0.070, 0.040, smoothstep(230,520,sim.speed))
+	buffer = lerpf(0.083, 0.056, smoothstep(230,520,sim.speed))
 
 func update_input(dt):
 	if not pointers.is_empty(): steering = pointers.values().back()
@@ -254,8 +279,8 @@ func _process(dt):
 		cam_s = sim.s
 		var follow = lerpf(sim.road(sim.s),sim.x,0.41)+clampf(sim.vx*0.038,-13,13)
 		cam_x = lerpf(cam_x,follow,1-exp(-9*dt))
-		left_push = move_toward(left_push,1.0 if steering<0 else 0.0,dt*9)
-		right_push = move_toward(right_push,1.0 if steering>0 else 0.0,dt*9)
+		left_push = maxf(0.0,-sim.rack)
+		right_push = maxf(0.0,sim.rack)
 		for event in sim.events:
 			if event.type=="near":
 				near_count+=1
@@ -427,8 +452,8 @@ func title_screen():
 	lines(40,y+54,22,WHITE)
 	lines(325,y-9,22,FIRE)
 	txt("Машина разгоняется сама",200,536+center.y*0.1,17,WHITE,0,0,TEXT)
-	txt("Зажми слева или справа для заноса.",200,565+center.y*0.1,15,BLUE,0,0,TEXT)
-	txt("Нажми с другой стороны, чтобы выровнять.",200,585+center.y*0.1,15,BLUE,0,0,TEXT)
+	txt("Веди пальцем влево или вправо.",200,565+center.y*0.1,15,BLUE,0,0,TEXT)
+	txt("Чем дальше ведёшь, тем сильнее занос.",200,585+center.y*0.1,15,BLUE,0,0,TEXT)
 	button("start","СТАРТ",664+center.y*0.45)
 
 func hud():
@@ -456,6 +481,11 @@ func hud():
 		slant_box(Rect2(110,top-12,180,25),Color("0a1223cb"),7)
 		txt("ДРИФТ   %d°   %.1f c" % [slip,drift_age],200,top,12,SUN,0,0.12)
 	var by = 714+center.y
+	# Show the current steering travel between the two edge controls.
+	draw_line(Vector2(119,by+26),Vector2(281,by+26),Color(WHITE,0.27),2,true)
+	var marker = Vector2(200+81*sim.rack,by+26)
+	draw_line(Vector2(200,by+26),marker,FIRE,3,true)
+	slant_box(Rect2(marker-Vector2(5,4),Vector2(10,8)),WHITE,2)
 	for side in [-1,1]:
 		var active = left_push if side<0 else right_push
 		var xx = 200+side*(143+center.x)

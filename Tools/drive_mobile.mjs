@@ -25,14 +25,22 @@ try {
  }
  await snap('title',1000)
  await page.touchscreen.tap(200,720)
- await snap('race',250)
- await touch('touchStart',{x:78,y:640})
- await snap('turn',200)
+ await wait(180)
+ // A single continuous drag exercises partial lock, drift and reversal.
+ await touch('touchStart',{x:195,y:640})
+ const drag=async x=>{
+   await touch('touchMove',{x,y:640})
+   await wait(55)
+ }
+ await drag(212)
+ await drag(229)
+ await snap('trim',125)
+ await drag(254)
+ await drag(281)
+ await snap('drift',350)
+ for (const x of [248,205,166,137,107]) await drag(x)
+ await snap('counter',375)
  await touch('touchEnd')
- await snap('crash',4700)
- await page.touchscreen.tap(195,560)
- await wait(350)
- await page.touchscreen.tap(350,41)
- await snap('pause',500)
+ await snap('release',420)
  if(errors.length)throw Error(errors.join('\n'))
 } finally { await browser.close() }

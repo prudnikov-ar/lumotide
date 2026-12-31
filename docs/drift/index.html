@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#070910">
-  <meta name="description" content="Ночной дрифт на рекорд. Удерживай левую или правую половину экрана, чтобы входить в повороты.">
+  <meta name="description" content="Ночной дрифт на рекорд. Веди пальцем влево или вправо, чтобы плавно менять угол заноса.">
   <title>Night Drift</title>
   <style>
     * { box-sizing: border-box }
@@ -171,7 +171,7 @@
         return;
       }
       // Version the network request while keeping Godot's pack path stable.
-      const config = {"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":8045128,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+      const config = {"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":8045832,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
       const pack = config.executable + '.pck';
       const url = pack + '?v=' + config.fileSizes[pack];
       config.fileSizes[url] = config.fileSizes[pack];

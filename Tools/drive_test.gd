@@ -20,7 +20,7 @@ func steering() -> void:
 		for j in 4:
 			b.step(1.0 / 120.0, steer)
 	check(a.x == b.x and a.s == b.s and a.hazards == b.hazards, "Frame rate changed the drive")
-	check(a.x > 5 and a.x < 0.4 * Drive.LANE, "Tap should only correct part of a lane")
+	check(a.x > 2 and a.x < 0.1 * Drive.LANE, "Tap should only correct part of a lane")
 	check(absf(a.angle) < 0.05 and absf(a.vx) < 5, "Tap did not settle")
 	var settled := a.x
 	a.step(0.3, 0)
@@ -42,14 +42,19 @@ func drift(side: int) -> void:
 	var caught := Drive.new(12)
 	var outward := 0.0
 	var min_slip := PI
+	var trim := Drive.new(12)
 	for tick in 60:
 		var old_x := free.x
 		var old_s := free.s
 		free.step(Drive.DT, side)
+		trim.step(Drive.DT, side * 0.3)
+		check(absf(free.yaw_rate) <= 2.56, "Turn exceeded the yaw limit")
+		if tick == 11:
+			check(absf(free.angle) < deg_to_rad(9), "Short press snapped to full lock")
 		var rear_x := free.x - Drive.HALF_WHEELBASE * sin(free.angle)
 		if tick < 18:
 			outward = maxf(outward, -side * rear_x)
-		if tick >= 36:
+		if tick >= 54:
 			var heading := atan2(free.x - old_x, free.s - old_s)
 			var slip := side * (free.angle - heading)
 			min_slip = minf(min_slip, slip)
@@ -58,8 +63,10 @@ func drift(side: int) -> void:
 			check(free.skid > 0.5, "Sustained drift must leave skid marks")
 	caught.step(0.5, side)
 	check(not free.crashed and not caught.crashed, "Half-second entry cannot fit")
-	check(outward > 6.0, "Rear axle failed to kick out")
-	check(min_slip > deg_to_rad(20), "Insufficient oversteer")
+	check(outward > 0.8, "Rear axle failed to kick out")
+	check(trim.x * side > 3 and absf(trim.x) < absf(free.x) * 0.7, "Partial input must trim the path")
+	check(absf(trim.angle) < absf(free.angle) * 0.55, "Partial input steered too hard")
+	check(min_slip > deg_to_rad(15), "Insufficient oversteer")
 	var release_x := free.x
 	var release_speed := free.vx
 	free.step(0.15, 0)
@@ -68,8 +75,11 @@ func drift(side: int) -> void:
 	print("side=%+d swing=%.2f slip=%.2f° coast=%.2f vx=%.1f -> %.1f / counter %.1f" % [
 		side, outward, rad_to_deg(min_slip), coast, release_speed, free.vx, caught.vx])
 	check(coast > Drive.LANE * 0.08 and free.vx * side > 0.5 * absf(release_speed), "Rear grip snapped back on release")
-	check((free.x - caught.x) * side > 4 and (free.vx - caught.vx) * side > 50, "Countersteering failed to catch slide")
-	caught.step(0.25, -side)
+	check(caught.angle * side > 0 and caught.vx * side > 0, "Countersteering snapped through centre")
+	free.step(0.17, 0)
+	caught.step(0.17, -side)
+	check((free.vx - caught.vx) * side > 15, "Countersteering failed to catch slide")
+	caught.step(0.3, -side)
 	check(caught.vx * side < 0 and caught.angle * side < 0, "Cannot transfer drift between directions")
 
 func road_width() -> void:
@@ -151,7 +161,7 @@ func layouts() -> void:
 	check(kinds.size() == Drive.SIZES.size(), "Missing obstacle types")
 
 # Exercise actual game steering at 12 input decisions per second, including
-# the fastest bends. The pilot has only left, neutral and right.
+# the fastest bends. Predict coast and trim the line like a thumb drag.
 func pilot(seed_value: int) -> void:
 	var d := Drive.new(seed_value)
 	var goal := 0.0
@@ -186,9 +196,10 @@ func pilot(seed_value: int) -> void:
 					lane = next[0]
 				elif lane == 0:
 					lane = -1 if d.x < d.road(goal) else 1
-		var target := d.road(d.s + d.speed * 0.27) + Drive.LANE * lane
-		var error := target - (d.x + d.vx * 0.25)
-		d.step(1.0 / 12.0, signf(error) if absf(error) > 15.0 else 0.0)
+		var target := d.road(d.s + d.speed * 0.46) + Drive.LANE * lane
+		var coast := d.vx * 0.18 + d.rack * d.speed * 0.05
+		var input := clampf((target - d.x - coast) / (d.speed * 0.11), -1.0, 1.0)
+		d.step(1.0 / 12.0, input)
 		check(d.hazards.size() <= 14, "Unbounded traffic")
 	if d.crashed:
 		print("Pilot %d at %.1fs / %.0fpx: %s lane %d x %.1f dx %.1f" % [seed_value, d.elapsed, d.s, d.reason, lane, d.x, d.x - d.road(d.s)])

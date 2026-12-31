@@ -18,6 +18,7 @@ var s := 0.0
 var speed := 230.0
 var angle := 0.0
 var vx := 0.0
+var rack := 0.0
 var yaw_rate := 0.0
 var slip_angle := 0.0
 var wheel_angle := 0.0
@@ -150,52 +151,42 @@ func step(dt: float, steer: float) -> void:
 		_carry -= DT
 		_tick(input)
 
-# Arcade bicycle model. Longitudinal speed follows the race clock; lateral
-# momentum and yaw are integrated separately. Positive yaw points right.
+# Input is continuous. Rate-limit the steering rack before applying forces:
+# the driver can trim an arc, and switching sides always passes through zero.
 func _slide(steer: float) -> void:
 	var wet := smoothstep(0.0, 0.35, oil)
-	var under_power := absf(steer) > 0.001
-	var catching := steer * vx < 0.0
-	var course := atan2(vx, speed)
-	var cs := cos(angle)
-	var sn := sin(angle)
-	var longitudinal := maxf(50.0, speed * cs + vx * sn)
-	var sideways := vx * cs - speed * sn
-	var turning := HALF_WHEELBASE * yaw_rate
-	var front_path := atan2(sideways + turning, longitudinal)
-	var rear_path := atan2(sideways - turning, longitudinal)
+	var fast := smoothstep(230.0, 520.0, speed)
+	var winding := steer * rack >= 0.0 and absf(steer) > absf(rack)
+	var travel := DT * (3.15 if winding else 5.4)
+	rack += clampf((steer - rack) * (1.0 - exp(-DT / 0.062)), -travel, travel)
+	var throttle := smoothstep(0.08, 0.97, absf(rack))
+	var spin_time := 0.115 if throttle > wheelspin else 0.24 + wet * 0.18
+	wheelspin = lerpf(wheelspin, throttle, 1.0 - exp(-DT / spin_time))
 
-	# Power consumes the rear tyres' lateral grip. Restoring it gradually
-	# keeps the rear sliding after the player lifts off the steering button.
-	var spin_time := 0.058 if under_power else 0.24 + wet * 0.2
-	wheelspin = lerpf(wheelspin, absf(steer), 1.0 - exp(-DT / spin_time))
-	var rear_grip := (1.0 - 0.94 * wheelspin) * (1.0 - 0.62 * wet)
-	# Automatic opposite lock holds the drift. Reversing the input gives
-	# the player stronger countersteering than letting go.
-	var lock := steer * (0.64 - speed * 0.00012) - angle + 0.025 * yaw_rate
-	wheel_angle = clampf(lock, -1.03, 1.03)
-	var front := clampf((wheel_angle - front_path) * 6.8, -3.3, 3.3)
-	var rear := -clampf(rear_path * 4.6, -2.0, 2.0) * rear_grip
-	var grip := 1.0 - 0.48 * wet
-	front *= grip
-	var yaw_goal := steer * (1.095 + 0.075 * wet) if under_power else course * 0.74
-	var yaw_spring := 133.0 if under_power else 90.0 * grip
-	var moment := 8.5 * (front - rear) + yaw_spring * (yaw_goal - angle)
-	yaw_rate = clampf(yaw_rate + (moment - 15.0 * yaw_rate) * DT, -6.8, 6.8)
-	angle = clampf(angle + yaw_rate * DT, -1.23, 1.23)
+	# The front tyres guide the path. Power at the rear rotates the body
+	# past that path. Limit angular speed even during a full-lock reversal.
+	var path := atan(rack * lerpf(0.60, 0.56, fast))
+	var breakaway := rack * (0.12 + (0.36 + wet * 0.105) * wheelspin)
+	var yaw_goal := path + breakaway
+	var target_rate := clampf((yaw_goal - angle) * 11.0, -2.55, 2.55)
+	yaw_rate = lerpf(yaw_rate, target_rate, 1.0 - exp(-DT / 0.052))
+	angle += yaw_rate * DT
 
-	var response := 0.88 if under_power else 0.73
-	if catching: response = 1.16
-	var acceleration := (front + rear) * response + 0.9 * wheelspin * sn
-	acceleration -= 0.85 * vx / speed
-	if catching:
-		acceleration += (1.1 * steer - 5.3 * vx / speed) * grip
-	vx += acceleration * speed * DT
+	# Front counter-lock and residual rear grip set the lateral velocity.
+	# Let the tail coast when released. Blend grip back progressively
+	# when the driver steers against the slide, with no braking impulse.
+	wheel_angle = clampf(path - angle, -0.61, 0.61)
+	var front := tan(path)
+	var rear_grip := 0.09 * (1.0 - wheelspin) * (1.0 - wet)
+	var target_vx := speed * lerpf(front, tan(angle), rear_grip)
+	var recovery := smoothstep(0.0, 0.22, -steer * vx / speed)
+	recovery *= smoothstep(0.0, 0.12, (vx - target_vx) * vx / (speed * speed))
+	var inertia := lerpf(0.15 + 0.05 * wheelspin, 0.092, recovery) + 0.14 * wet
+	vx = lerpf(vx, target_vx, 1.0 - exp(-DT / inertia))
 	x += vx * DT
 	slip_angle = angle - atan2(vx, speed)
-	# Smoke, engine flare and tyre tracks respond to actual rear slip.
-	var scrub := absf(slip_angle) + 0.28 * absf(rear_path - front_path)
-	skid = smoothstep(0.10, 0.51, scrub) * (0.55 + 0.45 * wheelspin)
+	var rear_slip := absf(slip_angle + atan2(HALF_WHEELBASE * yaw_rate, speed))
+	skid = smoothstep(0.10, 0.52, rear_slip) * (0.50 + 0.50 * wheelspin)
 
 func _tick(steer: float) -> void:
 	elapsed += DT
