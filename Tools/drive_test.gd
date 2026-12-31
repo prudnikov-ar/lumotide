@@ -67,8 +67,14 @@ func drift(side: int) -> void:
 	check(outward > 0.25, "Rear axle failed to kick out")
 	check(trim.x * side > 3 and absf(trim.x) < absf(free.x) * 0.7, "Partial input must trim the path")
 	check(absf(trim.angle) < absf(free.angle) * 0.55, "Partial input steered too hard")
-	check(min_slip > deg_to_rad(9) and min_slip < deg_to_rad(16), "Unexpected drift angle")
-	check(absf(free.angle) < deg_to_rad(40), "Excessive rotation")
+	check(min_slip > deg_to_rad(15) and min_slip < deg_to_rad(24), "Unexpected drift angle")
+	check(absf(free.angle) < deg_to_rad(46), "Excessive rotation")
+	var mid := Drive.new(12)
+	mid.step(0.5, 0.6 * side)
+	mid.step(0.4, 0.6 * side)
+	check(mid.slip_angle * side > deg_to_rad(13), "Partial turn failed to drift")
+	mid.step(0.2, 0.0)
+	check(mid.slip_angle * side > deg_to_rad(8), "Slide ended on lift-off")
 	var release_x := free.x
 	var release_speed := free.vx
 	free.step(0.15, 0)

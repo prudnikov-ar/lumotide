@@ -23,6 +23,7 @@ var yaw_rate := 0.0
 var slip_angle := 0.0
 var wheel_angle := 0.0
 var wheelspin := 0.0
+var tail := 0.0
 var elapsed := 0.0
 var crashed := false
 var reason := ""
@@ -47,9 +48,9 @@ func _init(seed_value: int = 0) -> void:
 	_turns.seed = seed_value
 	_traffic.seed = seed_value ^ 0x69531479
 	var sign_x := -1.0 if _turns.randf() < 0.5 else 1.0
-	_knot(0.216 * sign_x)
-	_knot(0.235 * sign_x)
-	_knot(-0.19 * sign_x)
+	_knot(0.245 * sign_x)
+	_knot(0.275 * sign_x)
+	_knot(-0.22 * sign_x)
 	_last_open = -int(sign_x)
 	_populate()
 
@@ -60,11 +61,12 @@ func _knot(slope: float) -> void:
 func _ensure(index: int) -> void:
 	while _slopes.size() <= index + 1:
 		var last := signf(_slopes[-1])
-		var flip := _turns.randf() < 0.58
+		# Paired bends reduce long, almost straight alternating sections.
+		var flip := signf(_slopes[-2]) == last and _turns.randf() < 0.74
 		if signf(_slopes[-2]) == last and signf(_slopes[-3]) == last:
 			flip = true
 		var strength := minf(1.0, _slopes.size() / 18.0)
-		var slope := _turns.randf_range(0.115, 0.245 + 0.085 * strength)
+		var slope := _turns.randf_range(0.195, 0.265 + 0.06 * strength)
 		_knot(slope * (-last if flip else last))
 
 # Integrate smoothstep between bounded slopes. Both tangent and curvature
@@ -159,14 +161,20 @@ func _slide(steer: float) -> void:
 	var winding := steer * rack >= 0.0 and absf(steer) > absf(rack)
 	var travel := DT * (2.1 if winding else 4.2)
 	rack += clampf((steer - rack) * (1.0 - exp(-DT / 0.088)), -travel, travel)
-	var throttle := smoothstep(0.08, 0.97, absf(rack))
-	var spin_time := 0.18 if throttle > wheelspin else 0.24 + wet * 0.18
+	var throttle := smoothstep(0.10, 0.72, absf(rack))
+	var spin_time := 0.15 if throttle > wheelspin else 0.40 + wet * 0.18
 	wheelspin = lerpf(wheelspin, throttle, 1.0 - exp(-DT / spin_time))
 
 	# The front tyres guide the path. Power at the rear rotates the body
 	# past that path. Limit angular speed even during a full-lock reversal.
 	var path := atan(rack * lerpf(0.48, 0.47, fast))
-	var breakaway := rack * (0.046 + (0.175 + wet * 0.045) * wheelspin)
+	# Rear slip builds well before full lock. The tail keeps swinging
+	# after lift-off but opposite input catches it much more quickly.
+	var catch := smoothstep(0.0, 0.18, -steer * tail)
+	var decay := lerpf(0.40 + wet * 0.15, 0.075, catch)
+	var buildup := 0.115 if throttle > absf(tail) and rack * tail >= 0.0 else decay
+	tail = lerpf(tail, signf(rack) * throttle, 1.0 - exp(-DT / buildup))
+	var breakaway := 0.04 * rack + (0.28 + wet * 0.045) * tail
 	var yaw_goal := path + breakaway
 	var target_rate := clampf((yaw_goal - angle) * 9.0, -1.35, 1.35)
 	yaw_rate = lerpf(yaw_rate, target_rate, 1.0 - exp(-DT / 0.063))
@@ -181,7 +189,7 @@ func _slide(steer: float) -> void:
 	var target_vx := speed * lerpf(front, tan(angle), rear_grip)
 	var recovery := smoothstep(0.0, 0.22, -steer * vx / speed)
 	recovery *= smoothstep(0.0, 0.12, (vx - target_vx) * vx / (speed * speed))
-	var inertia := lerpf(0.15 + 0.05 * wheelspin, 0.092, recovery) + 0.14 * wet
+	var inertia := lerpf(0.15 + 0.115 * wheelspin, 0.092, maxf(recovery, catch)) + 0.14 * wet
 	vx = lerpf(vx, target_vx, 1.0 - exp(-DT / inertia))
 	x += vx * DT
 	slip_angle = angle - atan2(vx, speed)
