@@ -43,18 +43,18 @@ func drift(side: int) -> void:
 	var outward := 0.0
 	var min_slip := PI
 	var trim := Drive.new(12)
-	for tick in 60:
+	for tick in 108:
 		var old_x := free.x
 		var old_s := free.s
 		free.step(Drive.DT, side)
 		trim.step(Drive.DT, side * 0.3)
-		check(absf(free.yaw_rate) <= 2.56, "Turn exceeded the yaw limit")
+		check(absf(free.yaw_rate) <= 1.36, "Turn exceeded the yaw limit")
 		if tick == 11:
-			check(absf(free.angle) < deg_to_rad(9), "Short press snapped to full lock")
+			check(absf(free.angle) < deg_to_rad(5), "Short press snapped to full lock")
 		var rear_x := free.x - Drive.HALF_WHEELBASE * sin(free.angle)
 		if tick < 18:
 			outward = maxf(outward, -side * rear_x)
-		if tick >= 54:
+		if tick >= 102:
 			var heading := atan2(free.x - old_x, free.s - old_s)
 			var slip := side * (free.angle - heading)
 			min_slip = minf(min_slip, slip)
@@ -62,11 +62,13 @@ func drift(side: int) -> void:
 			check(free.wheel_angle * side < 0, "Front wheels failed to countersteer")
 			check(free.skid > 0.5, "Sustained drift must leave skid marks")
 	caught.step(0.5, side)
-	check(not free.crashed and not caught.crashed, "Half-second entry cannot fit")
-	check(outward > 0.8, "Rear axle failed to kick out")
+	caught.step(0.4, side)
+	check(not free.crashed and not caught.crashed, "Progressive entry cannot fit")
+	check(outward > 0.25, "Rear axle failed to kick out")
 	check(trim.x * side > 3 and absf(trim.x) < absf(free.x) * 0.7, "Partial input must trim the path")
 	check(absf(trim.angle) < absf(free.angle) * 0.55, "Partial input steered too hard")
-	check(min_slip > deg_to_rad(15), "Insufficient oversteer")
+	check(min_slip > deg_to_rad(9) and min_slip < deg_to_rad(16), "Unexpected drift angle")
+	check(absf(free.angle) < deg_to_rad(40), "Excessive rotation")
 	var release_x := free.x
 	var release_speed := free.vx
 	free.step(0.15, 0)
@@ -79,7 +81,7 @@ func drift(side: int) -> void:
 	free.step(0.17, 0)
 	caught.step(0.17, -side)
 	check((free.vx - caught.vx) * side > 15, "Countersteering failed to catch slide")
-	caught.step(0.3, -side)
+	caught.step(0.42, -side)
 	check(caught.vx * side < 0 and caught.angle * side < 0, "Cannot transfer drift between directions")
 
 func road_width() -> void:

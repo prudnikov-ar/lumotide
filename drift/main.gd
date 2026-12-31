@@ -22,6 +22,7 @@ var game_seed = 0
 var best = 0
 var previous = 0
 var muted = false
+var inverted = false
 var near_count = 0
 var score = 0
 var gear = 1
@@ -64,6 +65,7 @@ func _ready():
 	var cfg = ConfigFile.new()
 	cfg.load("user://night-drift.cfg")
 	best = cfg.get_value("race","best",0)
+	inverted = cfg.get_value("race","inverted",false)
 	muted = cfg.get_value("race","muted",false)
 	AudioServer.set_bus_mute(0,muted)
 	for key in ["engine","skid","crash","track"]:
@@ -83,6 +85,7 @@ func save():
 	var cfg = ConfigFile.new()
 	cfg.set_value("race","best",best)
 	cfg.set_value("race","muted",muted)
+	cfg.set_value("race","inverted",inverted)
 	cfg.save("user://night-drift.cfg")
 
 func swap_mode(next):
@@ -131,6 +134,9 @@ func start(repeat):
 
 func activate(key):
 	match key:
+		"invert":
+			inverted = not inverted
+			save()
 		"sound":
 			muted = not muted
 			AudioServer.set_bus_mute(0,muted)
@@ -211,7 +217,7 @@ func move(id,p):
 		thumb.dragging = true
 		# Pick up a held turn at its current angle. A fresh swipe starts
 		# relative to the touch, even if it starts on the opposite side.
-		var held = sim.rack*smoothstep(0.08,0.28,sim.elapsed-thumb.start)
+		var held = (-sim.rack if inverted else sim.rack)*smoothstep(0.08,0.28,sim.elapsed-thumb.start)
 		thumb.origin -= held*(THUMB_RANGE-THUMB_DEAD)
 		buffer = 0.0
 	# Carry the anchor along at full travel. Reversing the thumb then
@@ -261,11 +267,11 @@ func _process(dt):
 		turn_accumulator += minf(dt,0.125)
 		while turn_accumulator >= STEP and not sim.crashed:
 			update_input(STEP)
-			sim.step(STEP,steering)
+			sim.step(STEP,-steering if inverted else steering)
 			front_lock = move_toward(front_lock,clampf(sim.wheel_angle,-0.61,0.61),STEP*12)
 			rear_spin += STEP*sim.speed*sim.wheelspin*(0.25+0.36*sim.skid)/(world.U*Cars.RADIUS)
 			turn_accumulator -= STEP
-			if absf(sim.slip_angle)>0.16:
+			if absf(sim.slip_angle)>0.105:
 				drift_age += STEP
 				longest = maxf(drift_age,longest)
 			else: drift_age=0.0
@@ -439,6 +445,17 @@ func fade_ends(top,bottom):
 	draw_texture_rect(shade,Rect2(-center.x,-center.y,dim.x,top),false,Color("050711f6"))
 	draw_texture_rect(shade,Rect2(-center.x,760+center.y-bottom,dim.x,-bottom),false,Color("050711f2"))
 
+func inversion_switch(y):
+	controls["invert"] = Rect2(86,y-23,228,46)
+	var active = "invert" in pressed.values()
+	slant_box(Rect2(90,y-19,220,38),Color("344461") if active else Color("182238ef"),9)
+	txt("ИНВЕРСИЯ",113,y,12,WHITE,-1,0.10)
+	txt("ВКЛ" if inverted else "ВЫКЛ",237,y,11,SUN if inverted else BLUE,0,0.08)
+	var track = Color("ff5824") if inverted else Color("505e79")
+	draw_line(Vector2(268,y),Vector2(285,y),track,16,true)
+	for x in [268,285]: draw_circle(Vector2(x,y),8,track,true,-1,true)
+	draw_circle(Vector2(285 if inverted else 268,y),6,WHITE,true,-1,true)
+
 func title_screen():
 	fade_ends(336+center.y,326+center.y)
 	small("sound",Vector2(359,39-center.y*0.75))
@@ -454,7 +471,8 @@ func title_screen():
 	txt("Машина разгоняется сама",200,536+center.y*0.1,17,WHITE,0,0,TEXT)
 	txt("Веди пальцем влево или вправо.",200,565+center.y*0.1,15,BLUE,0,0,TEXT)
 	txt("Чем дальше ведёшь, тем сильнее занос.",200,585+center.y*0.1,15,BLUE,0,0,TEXT)
-	button("start","СТАРТ",664+center.y*0.45)
+	button("start","СТАРТ",656+center.y*0.45)
+	inversion_switch(720+center.y*0.55)
 
 func hud():
 	fade_ends(152,121)
@@ -508,6 +526,7 @@ func paused():
 	txt("%d М" % score,200,262,24,FIRE,0,0.15)
 	button("resume","ПРОДОЛЖИТЬ",374)
 	button("menu","В МЕНЮ",456,false)
+	inversion_switch(536)
 
 func results():
 	if age<0.24: draw_rect(Rect2(-center,dim),Color(1,0.5,0.26,0.36*(1-age/0.24)))

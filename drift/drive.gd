@@ -139,7 +139,7 @@ func _populate() -> void:
 		_rows += 1
 		# Even when overtaking a pair, leave enough space for their tails
 		# to clear before the next lane change. The rows spread out at speed.
-		var gap := maxf(480.0, 1.24 * speed)
+		var gap := maxf(480.0, 1.48 * speed)
 		_next_gate += gap + _traffic.randf_range(0.0, 80.0)
 
 func step(dt: float, steer: float) -> void:
@@ -157,19 +157,19 @@ func _slide(steer: float) -> void:
 	var wet := smoothstep(0.0, 0.35, oil)
 	var fast := smoothstep(230.0, 520.0, speed)
 	var winding := steer * rack >= 0.0 and absf(steer) > absf(rack)
-	var travel := DT * (3.15 if winding else 5.4)
-	rack += clampf((steer - rack) * (1.0 - exp(-DT / 0.062)), -travel, travel)
+	var travel := DT * (2.1 if winding else 4.2)
+	rack += clampf((steer - rack) * (1.0 - exp(-DT / 0.088)), -travel, travel)
 	var throttle := smoothstep(0.08, 0.97, absf(rack))
-	var spin_time := 0.115 if throttle > wheelspin else 0.24 + wet * 0.18
+	var spin_time := 0.18 if throttle > wheelspin else 0.24 + wet * 0.18
 	wheelspin = lerpf(wheelspin, throttle, 1.0 - exp(-DT / spin_time))
 
 	# The front tyres guide the path. Power at the rear rotates the body
 	# past that path. Limit angular speed even during a full-lock reversal.
-	var path := atan(rack * lerpf(0.60, 0.56, fast))
-	var breakaway := rack * (0.12 + (0.36 + wet * 0.105) * wheelspin)
+	var path := atan(rack * lerpf(0.48, 0.47, fast))
+	var breakaway := rack * (0.046 + (0.175 + wet * 0.045) * wheelspin)
 	var yaw_goal := path + breakaway
-	var target_rate := clampf((yaw_goal - angle) * 11.0, -2.55, 2.55)
-	yaw_rate = lerpf(yaw_rate, target_rate, 1.0 - exp(-DT / 0.052))
+	var target_rate := clampf((yaw_goal - angle) * 9.0, -1.35, 1.35)
+	yaw_rate = lerpf(yaw_rate, target_rate, 1.0 - exp(-DT / 0.063))
 	angle += yaw_rate * DT
 
 	# Front counter-lock and residual rear grip set the lateral velocity.
@@ -186,11 +186,11 @@ func _slide(steer: float) -> void:
 	x += vx * DT
 	slip_angle = angle - atan2(vx, speed)
 	var rear_slip := absf(slip_angle + atan2(HALF_WHEELBASE * yaw_rate, speed))
-	skid = smoothstep(0.10, 0.52, rear_slip) * (0.50 + 0.50 * wheelspin)
+	skid = smoothstep(0.075, 0.28, rear_slip) * (0.50 + 0.50 * wheelspin)
 
 func _tick(steer: float) -> void:
 	elapsed += DT
-	speed = 530.0 - 300.0 * exp(-elapsed / 43.0)
+	speed = 530.0 - 300.0 * exp(-elapsed / 23.0)
 	s += speed * DT
 	oil = maxf(0.0, oil - DT)
 	_slide(steer)
